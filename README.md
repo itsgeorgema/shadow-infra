@@ -367,3 +367,10 @@ shadow-infra/
             ├── ResponseDiff.tsx — react-diff-viewer-continued wrapper
             └── VerdictBadge.tsx — Safe/Warning/Critical badge
 ```
+
+## Argo CD syncing on AWS EKS
+
+An optional Argo CD backend converts deployment-ready Docker Compose specs with
+Kompose and syncs each PR commit into its own EKS namespace. It supports automated
+pruning, self-heal, health-gated traffic activation, and cascading PR cleanup.
+See [installation, supported Compose fields, and operational limits](argocd/README.md).

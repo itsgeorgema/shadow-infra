@@ -179,6 +179,15 @@ def patch_traffic_splitter(shadow_url: str, deployment_id: str) -> None:
     )
 
 
-def clear_traffic_splitter() -> None:
+def clear_traffic_splitter(expected_deployment_id: str = "") -> None:
     """Remove the active shadow target from the traffic-splitter (PR closed)."""
-    patch_traffic_splitter(shadow_url="", deployment_id="")
+    if not expected_deployment_id:
+        return
+    apps_api, _ = _k8s_clients()
+    deployment = apps_api.read_namespaced_deployment(
+        name=TRAFFIC_SPLITTER_DEPLOYMENT, namespace=NAMESPACE)
+    for container in deployment.spec.template.spec.containers:
+        if container.name == "traffic-splitter":
+            current = {item.name: item.value for item in container.env or []}
+            if current.get("DEPLOYMENT_ID") == expected_deployment_id:
+                patch_traffic_splitter(shadow_url="", deployment_id="")

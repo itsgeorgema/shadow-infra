@@ -4,6 +4,7 @@ FastAPI service that receives GitHub webhook events, spins up / tears down
 shadow containers, and tracks state in Supabase.
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -16,6 +17,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from supabase import Client, create_client
 
 from manifest_parser import parse_manifest
+from argocd_manager import sync_shadow, delete_shadow
 from shadow_manager import (
     clear_traffic_splitter,
     patch_traffic_splitter,
@@ -114,6 +116,13 @@ def _upsert_deployment(
     return result.data[0]["id"]
 
 
+def _deployment_id(pr_number: int, repo: str) -> str:
+    result = supabase.table("shadow_deployments").select("id").eq(
+        "pr_number", pr_number
+    ).eq("repo", repo).execute()
+    return result.data[0]["id"] if result.data else ""
+
+
 def _set_deployment_status(pr_number: int, repo: str, new_status: str) -> None:
     """Update the status column for an existing deployment."""
     now = datetime.now(timezone.utc).isoformat()
@@ -150,11 +159,16 @@ async def github_webhook(
     pr_title: str = pr.get("title", "")
     repo: str = body.get("repository", {}).get("full_name", "")
     branch: str = pr.get("head", {}).get("ref", "")
+    revision = pr.get("head", {}).get("sha", "")
+    if os.getenv("SHADOW_BACKEND", "kubernetes") == "argocd":
+        head_repo = pr.get("head", {}).get("repo") or {}
+        if head_repo.get("full_name") != repo:
+            return {"status": "skipped", "reason": "Fork PR deployments are disabled"}
 
     logger.info("PR #%d action=%s repo=%s branch=%s", pr_number, action, repo, branch)
 
     if action in ("opened", "reopened", "synchronize"):
-        return await _handle_pr_open(pr_number, pr_title, repo, branch)
+        return await _handle_pr_open(pr_number, pr_title, repo, branch, revision)
 
     if action in ("closed",):
         return await _handle_pr_close(pr_number, repo)
@@ -163,11 +177,11 @@ async def github_webhook(
 
 
 async def _handle_pr_open(
-    pr_number: int, pr_title: str, repo: str, branch: str
+    pr_number: int, pr_title: str, repo: str, branch: str, revision: str = ""
 ) -> dict[str, Any]:
     """Spin up a shadow container and register it in Supabase."""
     try:
-        service_info = parse_manifest(repo, branch, GITHUB_TOKEN)
+        service_info = await asyncio.to_thread(parse_manifest, repo, revision or branch, GITHUB_TOKEN)
     except ValueError as exc:
         logger.warning("Could not parse manifest for PR #%d: %s", pr_number, exc)
         return {"status": "skipped", "reason": str(exc)}
@@ -176,8 +190,13 @@ async def _handle_pr_open(
     port: str = service_info["port"]
 
     try:
-        shadow_url = spin_up_shadow(pr_number, image, port)
-    except RuntimeError as exc:
+        if os.getenv("SHADOW_BACKEND", "kubernetes") == "argocd":
+            shadow_url = await asyncio.to_thread(
+                sync_shadow, repo, pr_number, revision, service_info["service_name"], port
+            )
+        else:
+            shadow_url = spin_up_shadow(pr_number, image, port)
+    except Exception as exc:
         logger.error("Failed to spin up shadow for PR #%d: %s", pr_number, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -209,13 +228,16 @@ async def _handle_pr_open(
 async def _handle_pr_close(pr_number: int, repo: str) -> dict[str, Any]:
     """Tear down the shadow container and mark the deployment as closed."""
     try:
-        tear_down_shadow(pr_number)
-    except RuntimeError as exc:
+        if os.getenv("SHADOW_BACKEND", "kubernetes") == "argocd":
+            await asyncio.to_thread(delete_shadow, repo, pr_number)
+        else:
+            tear_down_shadow(pr_number)
+    except Exception as exc:
         logger.error("Failed to tear down shadow for PR #%d: %s", pr_number, exc)
-        # Don't surface a 500 — the PR is closed regardless.
+        raise HTTPException(status_code=500, detail="Shadow cleanup failed; retry delivery") from exc
 
     try:
-        clear_traffic_splitter()
+        clear_traffic_splitter(expected_deployment_id=_deployment_id(pr_number, repo))
     except Exception as exc:
         logger.warning("Could not clear traffic-splitter (non-fatal): %s", exc)
 

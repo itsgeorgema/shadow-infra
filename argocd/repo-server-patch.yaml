@@ -1,0 +1,21 @@
+# Strategic merge patch for an existing Argo CD repo-server Deployment.
+spec:
+  template:
+    spec:
+      containers:
+        - name: compose
+          image: <your-registry>/compose-plugin:1
+          command: [/var/run/argocd/argocd-cmp-server]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - name: var-files
+              mountPath: /var/run/argocd
+            - name: plugins
+              mountPath: /home/argocd/cmp-server/plugins
+            - name: compose-tmp
+              mountPath: /tmp
+      volumes:
+        - name: compose-tmp
+          emptyDir: {}

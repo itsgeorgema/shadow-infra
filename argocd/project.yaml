@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: shadow-compose
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/REPLACE_OWNER/REPLACE_REPO.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: shadow-*-pr*
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: Service
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shadow-applications
+  namespace: argocd
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shadow-applications
+  namespace: argocd
+subjects:
+  - kind: ServiceAccount
+    name: pr-watcher
+    namespace: shadow-infra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: shadow-applications

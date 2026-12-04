@@ -1,0 +1,9 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ConfigManagementPlugin
+metadata:
+  name: compose
+spec:
+  generate:
+    command: [python, /opt/compose/render.py]
+  preserveFileMode: false
+  provideGitCreds: false

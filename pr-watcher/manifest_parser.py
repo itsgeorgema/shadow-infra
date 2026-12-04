@@ -70,7 +70,7 @@ def extract_primary_service(compose: dict[str, Any]) -> dict[str, str]:
         compose: Parsed docker-compose dict.
 
     Returns:
-        A dict with keys: service_name, image, port (host port as string).
+        A dict with keys: service_name, image, port (container port as string).
 
     Raises:
         ValueError: If no service with ports is found or image is missing.
@@ -91,9 +91,9 @@ def extract_primary_service(compose: dict[str, Any]) -> dict[str, str]:
         if isinstance(first_port, str):
             # Format: "8080:80" or just "80"
             parts = first_port.split(":")
-            host_port = parts[0] if len(parts) == 2 else parts[0]
+            host_port = parts[-1].split("/")[0]
         elif isinstance(first_port, dict):
-            published = first_port.get("published")
+            published = first_port.get("target")
             if published is not None:
                 host_port = str(published)
             else:
